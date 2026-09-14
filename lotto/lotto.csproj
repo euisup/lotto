@@ -1,0 +1,56 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- SDK가 AssemblyInfo를 자동 생성 -->
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+  </PropertyGroup>
+
+  <!-- Debug 구성에서만 ReleaseDate를 오늘 날짜로 설정 -->
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'">
+    <!-- yyyy-MM-dd 형식으로 현재 날짜 주입 -->
+    <ReleaseDate>$(MSBuildThisFileDirectory)$(MSBuildProjectFile)</ReleaseDate>
+  </PropertyGroup>
+
+  <!-- AssemblyMetadata 속성 추가: ReleaseDate -->
+  <ItemGroup>
+    <!-- Debug일 때만 오늘 날짜를 계산해서 넣는 Target에서 바꿔치기할 것이므로 placeholder를 둡니다 -->
+    <AssemblyMetadata Include="ReleaseDate" Value="placeholder" />
+  </ItemGroup>
+
+  <!-- 빌드 직전 Debug일 때 AssemblyMetadata 값을 오늘 날짜로 교체 -->
+  <Target Name="SetReleaseDateMetadata" BeforeTargets="BeforeBuild" Condition="'$(Configuration)'=='Debug'">
+    <!-- 오늘 날짜를 yyyy-MM-dd로 포맷 -->
+    <PropertyGroup>
+      <Today>$([System.DateTime]::Now.ToString("yyyy-MM-dd"))</Today>
+    </PropertyGroup>
+
+    <!-- 기존 placeholder 제거 -->
+    <ItemGroup>
+      <AssemblyMetadata Remove="ReleaseDate" />
+    </ItemGroup>
+
+    <!-- 실제 값으로 다시 추가 -->
+    <ItemGroup>
+      <AssemblyMetadata Include="ReleaseDate" Value="$(Today)" />
+    </ItemGroup>
+  </Target>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="9.0.10" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite.Core" Version="9.0.10" />
+    <PackageReference Include="Microsoft.ML" Version="4.0.3" />
+    <PackageReference Include="Microsoft.ML.FastTree" Version="4.0.3" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.2" />
+    <PackageReference Include="System.Data.SQLite.EF6" Version="2.0.2" />
+  </ItemGroup>
+
+</Project>
