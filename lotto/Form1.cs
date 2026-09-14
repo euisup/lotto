@@ -45,6 +45,77 @@ namespace lotto
         public Form1()
         {
             InitializeComponent();
+            SchemaInitializer.EnsureLearningSchema();
+            var learnButton = new Button { Name = "buttonPatternLearn", Text = "누적학습", Location = new Point(650, 60), Size = new Size(75, 23) };
+            learnButton.Click += async (_, _) => await RunPatternLearningAsync();
+            groupBox3.Controls.Add(learnButton);
+            var learnLabel = new Label { Name = "labelPatternLearning", AutoSize = true, Text = "학습 회차: 확인 중", Location = new Point(360, 63) };
+            groupBox3.Controls.Add(learnLabel);
+            _patternLearningLabel = learnLabel;
+            var continuousButton = new Button { Name = "buttonContinuousLearn", Text = "연속학습", Location = new Point(650, 30), Size = new Size(75, 23) };
+            continuousButton.Click += async (_, _) => await RunContinuousLearningAsync();
+            groupBox3.Controls.Add(continuousButton);
+            button5.Location = new Point(570, 30);
+        }
+
+        private Label? _patternLearningLabel;
+
+        private async Task RunPatternLearningAsync()
+        {
+            try
+            {
+                using var db = new DatabaseContext();
+                int drawCount = await db.LottoMaster.CountAsync();
+                if (drawCount < 10)
+                {
+                    MessageBox.Show("최소 10회차 이상의 당첨 데이터가 필요합니다.");
+                    return;
+                }
+                int evaluated = await PatternLearningPersistence.EvaluatePendingAsync(1);
+                int learnedDraw = evaluated == 0
+                    ? await PatternLearningPersistence.LearnNextHistoricalDrawAsync(10)
+                    : 0;
+                var backtestDraws = await db.LottoMaster.OrderBy(x => x.drwNo).ToListAsync();
+                var backtest = await Task.Run(() => new PatternLearningEngine().Learn(backtestDraws, 10));
+                var progress = await PatternLearningPersistence.GetProgressAsync();
+                _patternLearningLabel!.Text = $"학습 완료: {progress.LearnedDrawCount}회 / DB: {progress.DrawCount}회";
+                string summary = await PatternLearningPersistence.GetLearningSummaryAsync();
+                string recommendationPerformance = await PatternLearningPersistence.GetRecommendationPerformanceAsync();
+                MessageBox.Show($"1회차 단위 학습 완료\nDB 회차: {progress.DrawCount}회\n학습 완료: {progress.LearnedDrawCount}회\n이번 예측 평가: {evaluated}건\n이번 과거 학습: {(learnedDraw > 0 ? learnedDraw + "회" : "처리할 회차 없음")}\n학습 패턴: {progress.PatternCount}개\n백테스트 회차: {backtest.TestedDraws}회\n백테스트 평균 적중: {backtest.AverageHits:F3}개\n\n{recommendationPerformance}\n\n{summary}");
+            }
+            catch (Exception ex) { MessageBox.Show($"누적 학습 오류: {ex.Message}"); }
+        }
+
+        private async Task RefreshPatternLearningLabelAsync()
+        {
+            if (_patternLearningLabel == null) return;
+            try
+            {
+                var progress = await PatternLearningPersistence.GetProgressAsync();
+                _patternLearningLabel.Text = $"학습 완료: {progress.LearnedDrawCount}회 / DB: {progress.DrawCount}회 / 패턴: {progress.PatternCount}";
+            }
+            catch { _patternLearningLabel.Text = "학습 상태: 확인 불가"; }
+        }
+
+        private async Task RunContinuousLearningAsync()
+        {
+            try
+            {
+                using var db = new DatabaseContext();
+                int count = await db.LottoMaster.CountAsync();
+                if (count < 11) { MessageBox.Show("최소 11회차 이상의 데이터가 필요합니다."); return; }
+                int processed = 0;
+                while (processed++ < count)
+                {
+                    int evaluated = await PatternLearningPersistence.EvaluatePendingAsync(1);
+                    int learned = evaluated == 0 ? await PatternLearningPersistence.LearnNextHistoricalDrawAsync(10) : 0;
+                    if (evaluated == 0 && learned == 0) break;
+                }
+                await RefreshPatternLearningLabelAsync();
+                var progress = await PatternLearningPersistence.GetProgressAsync();
+                MessageBox.Show($"연속 학습 완료\n현재 DB: {progress.DrawCount}회\n학습 완료: {progress.LearnedDrawCount}회\n패턴: {progress.PatternCount}개");
+            }
+            catch (Exception ex) { MessageBox.Show($"연속 학습 오류: {ex.Message}"); }
         }
 
         private static string GetAppTitleWithReleaseDate()
@@ -88,6 +159,7 @@ namespace lotto
 
             // 폼 제목 설정: 메타데이터 기반
             this.Text = GetAppTitleWithReleaseDate();
+            await RefreshPatternLearningLabelAsync();
         }
 
         private async void button1_Click(object sender, EventArgs e)
@@ -694,7 +766,7 @@ namespace lotto
             int firstTrainingDrawNo = ordered[firstTrainingIndex].drwNo;
 
             _pipeline = BuildPipeline();
-            // 특징 계산은 전체 이력으로 수행하고, 학습 대상 회차만 최근 구간으로 제한한다.
+            // 특징 계산은 전체 이력로 수행하고, 학습 대상 회차만 최근 구간으로 제한한다.
             var features = BuildTrainingFeatures(ordered, K)
                 .Where(r => r.DrawIndex >= firstTrainingDrawNo);
             _trainingData = _mlContext.Data.LoadFromEnumerable(features);
@@ -824,6 +896,16 @@ namespace lotto
         // 예측 버튼 (디자이너에 buttonPredict / checkBoxUseML / checkBox2 존재 가정)
         private async void buttonPredict_Click(object sender, EventArgs e)
         {
+            // 새 회차가 DB에 들어온 경우 이전 예측을 먼저 평가하여 누적 학습한다.
+            try
+            {
+                int evaluated = await PatternLearningPersistence.EvaluatePendingAsync(1);
+                // 저장된 예측을 평가한 회차는 같은 실행에서 과거 학습으로 다시 처리하지 않는다.
+                if (evaluated == 0)
+                    await PatternLearningPersistence.LearnNextHistoricalDrawAsync(10);
+                await RefreshPatternLearningLabelAsync();
+            }
+            catch { }
             // predictionCount: 생성하고 싶은 예측 조합 수 (TextBox4)
             if (!int.TryParse(textBox4.Text, out int rowCount) || rowCount < 1)
             {
@@ -870,9 +952,36 @@ namespace lotto
                     result = await GeneratePredictionsAsync(topCount, predictionCount, analysisCount, pf, 200, 0.5, enforceEvenOdd);
                 }
 
-                dataGridView3.DataSource = result
-                    .Select(r => new { no1 = r[0], no2 = r[1], no3 = r[2], no4 = r[3], no5 = r[4], no6 = r[5] })
-                    .ToList();
+                var displayWeights = await PatternLearningPersistence.GetWeightsAsync();
+                int latestDraw = 0;
+                LottoMaster? latestDrawRow = null;
+                using (var scoreDb = new DatabaseContext())
+                {
+                    latestDraw = await scoreDb.LottoMaster.MaxAsync(x => (int?)x.drwNo) ?? 0;
+                    if (latestDraw > 0) latestDrawRow = await scoreDb.LottoMaster.FirstAsync(x => x.drwNo == latestDraw);
+                }
+                var displayTransitions = latestDraw > 0
+                    ? await PatternLearningPersistence.GetTransitionWeightsAsync(DrawPattern.From(latestDrawRow!).Key)
+                    : new Dictionary<string, double>();
+                dataGridView3.DataSource = result.Select(r =>
+                {
+                    string pk = PatternLearningPersistence.GetComboPatternKey(r);
+                    double pw = displayWeights.TryGetValue(pk, out var p) ? p : 1.0;
+                    double tw = displayTransitions.TryGetValue(pk, out var t) ? t : 1.0;
+                    return new
+                    {
+                        no1 = r[0], no2 = r[1], no3 = r[2], no4 = r[3], no5 = r[4], no6 = r[5],
+                        PatternKey = pk,
+                        PatternDescription = PatternLearningPersistence.GetComboPatternDescription(r),
+                        PatternWeight = pw.ToString("F3"),
+                        TransitionWeight = tw.ToString("F3"),
+                        PatternScore = (pw * .65 + tw * .35).ToString("F3")
+                    };
+                }).ToList();
+
+                // 예측 결과를 자동 보관하여 사용자가 별도 저장을 하지 않아도
+                // 다음 회차 당첨 결과와 비교·학습할 수 있도록 한다.
+                await SaveGeneratedPredictionsAsync(result);
 
                 // 당첨DB에 존재하는 조합 표시
                 await MarkDuplicatesOnGridAsync(
@@ -899,6 +1008,46 @@ namespace lotto
                 buttonPredict.Enabled = true;
                 pf.Close();
             }
+        }
+
+        private async Task SaveGeneratedPredictionsAsync(List<int[]> predictions)
+        {
+            if (predictions == null || predictions.Count == 0) return;
+            using var context = new DatabaseContext();
+            int targetDrawNo = (await context.LottoMaster.MaxAsync(x => (int?)x.drwNo) ?? 0) + 1;
+            string source = checkBoxUseML.Checked ? "ML" : "Pattern";
+            var savedWeights = await PatternLearningPersistence.GetWeightsAsync();
+            var lastDraw = await context.LottoMaster.OrderByDescending(x => x.drwNo).FirstOrDefaultAsync();
+            var savedTransitions = lastDraw == null ? new Dictionary<string, double>() :
+                await PatternLearningPersistence.GetTransitionWeightsAsync(DrawPattern.From(lastDraw).Key);
+            var keys = new HashSet<string>(await context.RecommendedCombos
+                .Where(x => x.TargetDrawNo == targetDrawNo && x.SourceType == source)
+                .Select(x => x.ComboKey).ToListAsync());
+
+            foreach (var raw in predictions)
+            {
+                var n = raw.OrderBy(x => x).ToArray();
+                string key = string.Join("-", n);
+                if (!keys.Add(key)) continue;
+                string patternKey = PatternLearningPersistence.GetComboPatternKey(n);
+                double pw = savedWeights.TryGetValue(patternKey, out var p) ? p : 1.0;
+                double tw = savedTransitions.TryGetValue(patternKey, out var t) ? t : 1.0;
+                context.RecommendedCombos.Add(new RecommendedCombo
+                {
+                    BatchName = $"자동-{targetDrawNo}회",
+                    SourceType = source,
+                    CreatedAt = DateTime.UtcNow,
+                    No1 = n[0], No2 = n[1], No3 = n[2],
+                    No4 = n[3], No5 = n[4], No6 = n[5],
+                    ComboKey = key,
+                    TargetDrawNo = targetDrawNo,
+                    PatternKey = patternKey,
+                    PatternScore = pw * .65 + tw * .35,
+                    Evaluated = false,
+                    Hits = 0
+                });
+            }
+            await context.SaveChangesAsync();
         }
 
         // 패턴 기반 예측: generationCount(생성개수)와 analysisCount(최근 사용 회차) 분리
@@ -965,6 +1114,8 @@ namespace lotto
 
             int totalSingleFreq = topNumbers.Sum(n => numberFreq[n]);
             var rnd = new Random();
+            var patternWeights = await PatternLearningPersistence.GetWeightsAsync();
+            var transitionWeights = await PatternLearningPersistence.GetTransitionWeightsAsync(DrawPattern.From(allDraws[^1]).Key);
             var predictions = new List<int[]>();
             int attempts = 0;
 
@@ -1024,6 +1175,11 @@ namespace lotto
 
                 selected.Sort();
                 string key = string.Join("-", selected);
+                string patternKey = PatternLearningPersistence.GetComboPatternKey(selected);
+                if (patternWeights.TryGetValue(patternKey, out double patternWeight) && rnd.NextDouble() > patternWeight / 4.0)
+                    continue;
+                if (transitionWeights.Count > 0 && transitionWeights.TryGetValue(patternKey, out double transitionWeight)
+                    && rnd.NextDouble() > Math.Min(1.0, transitionWeight / 4.0)) continue;
                 if (existingCombos.Contains(key)) { existedHits++; continue; }
                 if (predictions.Any(p => p.SequenceEqual(selected))) { dupHits++; continue; }
 
@@ -1038,6 +1194,14 @@ namespace lotto
                     $"분석회차:{analysisCount}, topCount:{topCount}. 조정: topCount↑, pairPenalty↓, 홀짝 조건 해제, maxAttemptsPerCombo↑";
             }
 
+            // 학습된 패턴/전이 가중치를 최종 추천 순위에도 반영한다.
+            predictions = predictions.OrderByDescending(p =>
+            {
+                string pk = PatternLearningPersistence.GetComboPatternKey(p);
+                double w = patternWeights.TryGetValue(pk, out var pw) ? pw : 1.0;
+                double t = transitionWeights.TryGetValue(pk, out var tw) ? tw : 1.0;
+                return w * 0.65 + t * 0.35;
+            }).ToList();
             return predictions;
         }
 
@@ -1072,6 +1236,28 @@ namespace lotto
             int lastDrawNo = allDraws.Max(d => d.drwNo);
             // 예측 특징은 최근 학습 구간만이 아니라 전체 과거 이력으로 계산한다.
             var numberProb = PredictNextDraw(lastDrawNo, allDraws, K);
+            try
+            {
+                int snapId = await MLModelPersistence.SaveModelSnapshotAsync(
+                    _mlContext,
+                    _mlModel,
+                    _trainingData?.Schema,
+                    _mlDataSignature,
+                    K,
+                    analysisCount,
+                    numberProb,
+                    note: "ML 예측 스냅샷");
+
+                string analysis = await ModelSnapshotAnalysis.AnalyzeSnapshotAgainstRecentWinsAsync(snapId, lookbackDraws: 100, topN: 6);
+                MessageBox.Show(analysis);
+            }
+            catch (Exception ex)
+            {
+                // 내부 예외까지 보여줌
+                string details = ex.ToString();
+                MessageBox.Show($"스냅샷 저장 실패:\n{ex.Message}\n\nInner & Stack:\n{details}", "오류", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                // 필요하면 로그 파일에 기록하거나 디버그 출력
+            }
 
             // 3) 기존 당첨 조합 키셋 및 페어 빈도
             var existingCombos = new HashSet<string>(allDraws.Select(d =>
@@ -1107,6 +1293,8 @@ namespace lotto
             var predictions = new List<int[]>();
             var predictionKeySet = new HashSet<string>();
             var rnd = new Random();
+            var patternWeights = await PatternLearningPersistence.GetWeightsAsync();
+            var transitionWeights = await PatternLearningPersistence.GetTransitionWeightsAsync(DrawPattern.From(allDraws[^1]).Key);
 
             pf.SetDeterminate(generationCount);
 
@@ -1197,6 +1385,11 @@ namespace lotto
 
                     selected.Sort();
                     string key = string.Join("-", selected);
+                    string patternKey = PatternLearningPersistence.GetComboPatternKey(selected);
+                    if (patternWeights.TryGetValue(patternKey, out double patternWeight) && rnd.NextDouble() > patternWeight / 4.0)
+                        continue;
+                    if (transitionWeights.Count > 0 && transitionWeights.TryGetValue(patternKey, out double transitionWeight)
+                        && rnd.NextDouble() > Math.Min(1.0, transitionWeight / 4.0)) continue;
                     if (existingCombos.Contains(key)) { existedHitsTotal++; continue; }
                     if (predictionKeySet.Contains(key)) { dupHitsTotal++; continue; }
 
@@ -1256,292 +1449,18 @@ namespace lotto
                 $"홀짝조건:{(parityEnabled ? "유지" : (enforceEvenOdd ? "자동해제" : "미사용"))}, " +
                 $"실패통계(홀짝:{parityFailsTotal}, 과거:{existedHitsTotal}, 중복:{dupHitsTotal}, 불완전:{incompleteTotal}).";
 
+            // ML 확률로 생성된 후보도 패턴 학습 점수를 적용해 최종 순위를 정한다.
+            predictions = predictions.OrderByDescending(p =>
+            {
+                string pk = PatternLearningPersistence.GetComboPatternKey(p);
+                double w = patternWeights.TryGetValue(pk, out var pw) ? pw : 1.0;
+                double t = transitionWeights.TryGetValue(pk, out var tw) ? tw : 1.0;
+                return w * 0.65 + t * 0.35;
+            }).ToList();
             return predictions;
         }
 
 
-        // ML 기반 예측: 자동 완화(Adaptive Relax)로 반드시 generationCount 개수 채우기
-        /*
-        private async Task<List<int[]>> GeneratePredictionsWithMLAsync(
-            int generationCount,
-            int topCount,
-            int analysisCount,
-            ProgressForm pf,
-            bool enforceEvenOdd,
-            int K = 50,
-            double pairPenalty = 0.4,
-            int maxAttemptsPerCombo = 300)
-        {
-            // 1. 학습/분석 대상 회차 로드
-            List<LottoMaster> allDraws;
-            using (var context = new DatabaseContext())
-            {
-                allDraws = await context.LottoMaster.OrderBy(d => d.drwNo).ToListAsync();
-            }
-            if (allDraws.Count == 0)
-                throw new InvalidOperationException("DB에 당첨 기록이 없습니다.");
-
-            if (analysisCount < allDraws.Count)
-                allDraws = allDraws.Skip(allDraws.Count - analysisCount).ToList();
-
-            // 2. 모델 학습 (최근 analysisCount 기준)
-            TrainModel(allDraws, K);
-
-            int lastDrawNo = allDraws.Max(d => d.drwNo);
-            var lastKWindow = allDraws.Where(d => d.drwNo > lastDrawNo - K).ToList();
-
-            // 특징 계산 (다음 회차 관점)
-            int[] lastAppear = Enumerable.Repeat(-1, 46).ToArray();
-            int[] streak = new int[46];
-            foreach (var d in allDraws)
-            {
-                var nums = new[] { d.drwtNo1, d.drwtNo2, d.drwtNo3, d.drwtNo4, d.drwtNo5, d.drwtNo6 };
-                var set = nums.ToHashSet();
-                for (int n = 1; n <= 45; n++)
-                {
-                    if (set.Contains(n))
-                    {
-                        streak[n] = streak[n] + 1;
-                        lastAppear[n] = d.drwNo;
-                    }
-                    else
-                    {
-                        streak[n] = 0;
-                    }
-                }
-            }
-
-            var predictRows = new List<NumberOccurrenceData>();
-            foreach (int n in Enumerable.Range(1, 45))
-            {
-                int gap = (lastAppear[n] < 0) ? K + 5 : (lastDrawNo + 1 - lastAppear[n]);
-                int freqK = lastKWindow.Count(w => w.drwtNo1 == n || w.drwtNo2 == n || w.drwtNo3 == n || w.drwtNo4 == n || w.drwtNo5 == n || w.drwtNo6 == n);
-                float movingAvg = (float)freqK / Math.Max(1, K);
-                predictRows.Add(new NumberOccurrenceData
-                {
-                    DrawIndex = lastDrawNo + 1,
-                    Number = n,
-                    GapSinceLast = gap,
-                    FrequencyLastK = freqK,
-                    MovingAvgK = movingAvg,
-                    RecentStreak = streak[n],
-                    Label = false
-                });
-            }
-
-            var predictDataView = _mlContext.Data.LoadFromEnumerable(predictRows);
-            var scored = _mlModel.Transform(predictDataView);
-            var probCol = scored.GetColumn<float>("Probability").ToArray();
-            var numberProb = Enumerable.Range(1, 45)
-                .ToDictionary(i => i, i => probCol[i - 1]);
-
-            // 기존 당첨 조합 키셋
-            var existingCombos = new HashSet<string>(allDraws.Select(d =>
-            {
-                var arr = new[] { d.drwtNo1, d.drwtNo2, d.drwtNo3, d.drwtNo4, d.drwtNo5, d.drwtNo6 };
-                Array.Sort(arr);
-                return string.Join("-", arr);
-            }));
-
-            // 페어 빈도 (페널티 계산용)
-            int[,] pairFreq = new int[46, 46];
-            foreach (var d in allDraws)
-            {
-                var nums = new[] { d.drwtNo1, d.drwtNo2, d.drwtNo3, d.drwtNo4, d.drwtNo5, d.drwtNo6 };
-                for (int i = 0; i < nums.Length; i++)
-                    for (int j = i + 1; j < nums.Length; j++)
-                        pairFreq[nums[i], nums[j]]++;
-            }
-            int maxPairFreq = 0;
-            for (int i = 1; i <= 45; i++)
-                for (int j = i + 1; j <= 45; j++)
-                    if (pairFreq[i, j] > maxPairFreq) maxPairFreq = pairFreq[i, j];
-
-            // 3. 자동 완화 변수
-            int currentTopCount = Math.Min(Math.Max(6, topCount), 45);
-            double currentPairPenalty = pairPenalty;
-            int currentMaxAttemptsPerCombo = maxAttemptsPerCombo;
-            bool parityEnabled = enforceEvenOdd;
-            int relaxTier = 0;
-            const int maxRelaxTier = 6;
-
-            // 실패 통계
-            int parityFailsTotal = 0, existedHitsTotal = 0, dupHitsTotal = 0, incompleteTotal = 0;
-
-            var predictions = new List<int[]>();
-            var predictionKeySet = new HashSet<string>();
-            var rnd = new Random();
-
-            pf.SetDeterminate(generationCount);
-
-            while (predictions.Count < generationCount && relaxTier <= maxRelaxTier)
-            {
-                // 후보 풀 재구성 (확률 상위 currentTopCount)
-                var candidatePool = numberProb
-                    .OrderByDescending(kv => kv.Value)
-                    .Take(currentTopCount)
-                    .Select(kv => kv.Key)
-                    .ToArray();
-
-                // 홀짝 3:3 가능 여부 검사 (필요 시 자동 완화)
-                if (parityEnabled)
-                {
-                    int evenPool = candidatePool.Count(n => n % 2 == 0);
-                    int oddPool = candidatePool.Length - evenPool;
-                    if (evenPool < 3 || oddPool < 3)
-                    {
-                        // 우선 topCount 확장 시도
-                        if (currentTopCount < 45)
-                        {
-                            currentTopCount = Math.Min(45, currentTopCount + 5);
-                            continue; // 확장 후 재평가
-                        }
-                        else
-                        {
-                            // 최종적으로도 불가하면 홀짝 강제 해제
-                            parityEnabled = false;
-                        }
-                    }
-                }
-
-                int attempts = 0;
-                int attemptsLimit = generationCount * currentMaxAttemptsPerCombo;
-
-                while (predictions.Count < generationCount && attempts < attemptsLimit)
-                {
-                    attempts++;
-                    var selected = new List<int>();
-
-                    for (int pos = 0; pos < 6; pos++)
-                    {
-                        var candidates = candidatePool.Where(x => !selected.Contains(x)).ToList();
-                        if (candidates.Count == 0) break;
-
-                        var weighted = new List<(int num, double w)>();
-                        foreach (var c in candidates)
-                        {
-                            double baseWeight = numberProb[c];
-                            double penalty = 0.0;
-                            if (selected.Count > 0 && maxPairFreq > 0 && currentPairPenalty > 0)
-                            {
-                                double avgPair = selected
-                                    .Select(s =>
-                                    {
-                                        int a = Math.Min(s, c);
-                                        int b = Math.Max(s, c);
-                                        return pairFreq[a, b];
-                                    })
-                                    .Average();
-                                penalty = (avgPair / maxPairFreq) * currentPairPenalty;
-                            }
-                            double finalW = Math.Max(0.000001, baseWeight - penalty);
-                            weighted.Add((c, finalW));
-                        }
-
-                        double sum = weighted.Sum(w => w.w);
-                        double r = rnd.NextDouble() * sum;
-                        double acc = 0;
-                        int chosen = weighted[0].num;
-                        foreach (var (num, w) in weighted)
-                        {
-                            acc += w;
-                            if (acc >= r)
-                            {
-                                chosen = num;
-                                break;
-                            }
-                        }
-                        selected.Add(chosen);
-                    }
-
-                    if (selected.Count != 6) { incompleteTotal++; continue; }
-
-                    if (parityEnabled)
-                    {
-                        int evenCntSel = selected.Count(n => n % 2 == 0);
-                        if (evenCntSel != 3) { parityFailsTotal++; continue; }
-                    }
-
-                    selected.Sort();
-                    string key = string.Join("-", selected);
-
-                    if (existingCombos.Contains(key)) { existedHitsTotal++; continue; }
-                    if (predictionKeySet.Contains(key)) { dupHitsTotal++; continue; }
-
-                    predictions.Add(selected.ToArray());
-                    predictionKeySet.Add(key);
-                    pf.Report(predictions.Count, generationCount, $"ML 생성 {predictions.Count}/{generationCount}");
-                }
-
-                if (predictions.Count >= generationCount) break;
-
-                // 충분히 못 채웠다면 완화 단계 진행
-                relaxTier++;
-
-                switch (relaxTier)
-                {
-                    case 1: // topCount 확대
-                        currentTopCount = Math.Min(45, currentTopCount + 5);
-                        break;
-                    case 2: // pair penalty 감소
-                        currentPairPenalty *= 0.7; // 30% 감소
-                        break;
-                    case 3: // 시도 횟수 증가
-                        currentMaxAttemptsPerCombo = (int)(currentMaxAttemptsPerCombo * 1.5);
-                        break;
-                    case 4: // topCount 최대
-                        currentTopCount = 45;
-                        break;
-                    case 5: // pair penalty 거의 제거
-                        currentPairPenalty = Math.Min(currentPairPenalty, 0.1);
-                        break;
-                    case 6: // 홀짝 조건 해제 (마지막 수단)
-                        parityEnabled = false;
-                        break;
-                }
-            }
-
-            // 부족하면 랜덤(확률 상위 풀)으로 채우기 (최후 보충)
-            if (predictions.Count < generationCount)
-            {
-                var fillPool = numberProb
-                    .OrderByDescending(kv => kv.Value)
-                    .Select(kv => kv.Key)
-                    .ToArray();
-
-                while (predictions.Count < generationCount)
-                {
-                    var pick = fillPool
-                        .OrderBy(_ => rnd.Next())
-                        .Take(6)
-                        .OrderBy(n => n)
-                        .ToArray();
-
-                    string key = string.Join("-", pick);
-                    if (existingCombos.Contains(key) || predictionKeySet.Contains(key))
-                        continue;
-
-                    if (parityEnabled && pick.Count(n => n % 2 == 0) != 3)
-                        continue;
-
-                    predictions.Add(pick);
-                    predictionKeySet.Add(key);
-                }
-            }
-
-            // 최종 개수 트리밍 (혹시 초과한 경우)
-            if (predictions.Count > generationCount)
-                predictions = predictions.Take(generationCount).ToList();
-
-            // 힌트 구성
-            _lastGenHint =
-                $"자동완화 단계:{relaxTier}, 최종 topCount:{Math.Min(currentTopCount, 45)}, pairPenalty:{currentPairPenalty:F3}, " +
-                $"홀짝조건:{(parityEnabled ? "유지" : (enforceEvenOdd ? "자동해제" : "미사용"))}, " +
-                $"실패통계(홀짝:{parityFailsTotal}, 과거:{existedHitsTotal}, 중복:{dupHitsTotal}, 불완전:{incompleteTotal}).";
-
-            return predictions;
-        }
-        */
         // ML 학습용 데이터 구조
         private class NumberOccurrenceData
         {
@@ -1881,6 +1800,11 @@ namespace lotto
             int saved = 0;
             using (var context = new DatabaseContext())
             {
+                int targetDrawNo = (await context.LottoMaster.MaxAsync(x => (int?)x.drwNo) ?? 0) + 1;
+                var manualWeights = await PatternLearningPersistence.GetWeightsAsync();
+                var manualLastDraw = await context.LottoMaster.OrderByDescending(x => x.drwNo).FirstOrDefaultAsync();
+                var manualTransitions = manualLastDraw == null ? new Dictionary<string, double>() :
+                    await PatternLearningPersistence.GetTransitionWeightsAsync(DrawPattern.From(manualLastDraw).Key);
                 var existingKeys = await context.RecommendedCombos
                     .Where(x => x.BatchName == batch)
                     .Select(x => x.ComboKey)
@@ -1899,6 +1823,9 @@ namespace lotto
                         int n6 = Convert.ToInt32(row.Cells["no6"].Value);
 
                         string key = BuildComboKey(n1, n2, n3, n4, n5, n6);
+                        string patternKey = PatternLearningPersistence.GetComboPatternKey(new[] { n1, n2, n3, n4, n5, n6 });
+                        double manualPatternWeight = manualWeights.TryGetValue(patternKey, out var mp) ? mp : 1.0;
+                        double manualTransitionWeight = manualTransitions.TryGetValue(patternKey, out var mt) ? mt : 1.0;
                         if (existingSet.Contains(key)) continue; // 같은 배치 내 중복 방지
 
                         context.RecommendedCombos.Add(new RecommendedCombo
@@ -1913,6 +1840,9 @@ namespace lotto
                             No5 = n5,
                             No6 = n6,
                             ComboKey = key
+                            ,TargetDrawNo = targetDrawNo
+                            ,PatternKey = patternKey
+                            ,PatternScore = manualPatternWeight * .65 + manualTransitionWeight * .35
                         });
                         existingSet.Add(key);
                         saved++;

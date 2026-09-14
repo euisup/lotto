@@ -550,7 +550,7 @@
             tableLayoutPanel3.Margin = new Padding(3, 2, 3, 2);
             tableLayoutPanel3.Name = "tableLayoutPanel3";
             tableLayoutPanel3.RowCount = 2;
-            tableLayoutPanel3.RowStyles.Add(new RowStyle(SizeType.Absolute, 70F));
+            tableLayoutPanel3.RowStyles.Add(new RowStyle(SizeType.Absolute, 94F));
             tableLayoutPanel3.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             tableLayoutPanel3.Size = new Size(838, 418);
             tableLayoutPanel3.TabIndex = 0;
@@ -572,7 +572,7 @@
             groupBox3.Margin = new Padding(3, 2, 3, 2);
             groupBox3.Name = "groupBox3";
             groupBox3.Padding = new Padding(3, 2, 3, 2);
-            groupBox3.Size = new Size(832, 66);
+            groupBox3.Size = new Size(832, 90);
             groupBox3.TabIndex = 0;
             groupBox3.TabStop = false;
             groupBox3.Text = "추출실행";
@@ -680,11 +680,11 @@
             // 
             groupBox4.Controls.Add(dataGridView3);
             groupBox4.Dock = DockStyle.Fill;
-            groupBox4.Location = new Point(3, 72);
+            groupBox4.Location = new Point(3, 96);
             groupBox4.Margin = new Padding(3, 2, 3, 2);
             groupBox4.Name = "groupBox4";
             groupBox4.Padding = new Padding(3, 2, 3, 2);
-            groupBox4.Size = new Size(832, 344);
+            groupBox4.Size = new Size(832, 320);
             groupBox4.TabIndex = 1;
             groupBox4.TabStop = false;
             groupBox4.Text = "예측번호";
@@ -703,7 +703,7 @@
             dataGridView3.RowHeadersWidth = 51;
             dataGridView3.RowTemplate.Height = 27;
             dataGridView3.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-            dataGridView3.Size = new Size(826, 324);
+            dataGridView3.Size = new Size(826, 300);
             dataGridView3.TabIndex = 0;
             // 
             // contextMenuStrip1

@@ -26,5 +26,10 @@ namespace lotto
 
         public DbSet<LottoMaster> LottoMaster { get; set; } = null!;
         public DbSet<RecommendedCombo> RecommendedCombos { get; set; }
+
+        public DbSet<ModelSnapshot> ModelSnapshots { get; set; }
+        public DbSet<PatternLearningState> PatternLearningStates { get; set; }
+        public DbSet<PatternLearningCursor> PatternLearningCursors { get; set; }
+        public DbSet<PatternTransitionState> PatternTransitionStates { get; set; }
     }
 }

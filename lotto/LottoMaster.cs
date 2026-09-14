@@ -2,9 +2,6 @@
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
-using System.Data.Entity;
-using System.Data.Entity.ModelConfiguration.Conventions;
-using System.Data.SQLite;
 using System.Diagnostics;
 using System.Linq;
 using System.Text;
@@ -103,5 +100,40 @@ namespace lotto
 
         [MaxLength(50)]
         public string ComboKey { get; set; } // 정렬된 키 "n1-n2-...-n6"
+        public int TargetDrawNo { get; set; }
+        public bool Evaluated { get; set; }
+        public int Hits { get; set; }
+        [MaxLength(200)] public string PatternKey { get; set; }
+        public double PatternScore { get; set; }
+    }
+
+    [Table("PatternLearningState")]
+    public class PatternLearningState
+    {
+        [Key] public string PatternKey { get; set; }
+        public int Occurrences { get; set; }
+        public int EvaluatedPredictions { get; set; }
+        public double HitSum { get; set; }
+        public double Weight { get; set; } = 1.0;
+        public DateTime UpdatedAt { get; set; }
+    }
+
+    [Table("PatternLearningCursor")]
+    public class PatternLearningCursor
+    {
+        [Key] public int ID { get; set; }
+        public int LastLearnedDrawNo { get; set; }
+        public DateTime UpdatedAt { get; set; }
+    }
+
+    [Table("PatternTransitionState")]
+    public class PatternTransitionState
+    {
+        [Key] public int ID { get; set; }
+        [MaxLength(200)] public string FromPattern { get; set; }
+        [MaxLength(200)] public string ToPattern { get; set; }
+        public int Occurrences { get; set; }
+        public double Weight { get; set; } = 1.0;
+        public DateTime UpdatedAt { get; set; }
     }
 }

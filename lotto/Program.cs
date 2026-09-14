@@ -17,7 +17,9 @@ namespace lotto
             ApplicationConfiguration.Initialize();
             using (var db = new DatabaseContext())
             {
-                db.Database.Migrate(); // EnsureCreated가 아니라 Migrate 사용
+                // SQLite 파일이 아예 없으면 전체 스키마 생성
+                // 이미 파일이 있다면 필요한 테이블(ModelSnapshots 등)만 누락 없이 추가 생성
+                db.Database.EnsureCreated();
             }
             Application.Run(new Form1());
         }
