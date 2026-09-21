@@ -86,6 +86,8 @@
             dataGridView3 = new DataGridView();
             contextMenuStrip1 = new ContextMenuStrip(components);
             저장ToolStripMenuItem = new ToolStripMenuItem();
+            textBox6 = new TextBox();
+            label8 = new Label();
             tabControl1.SuspendLayout();
             tabPage1.SuspendLayout();
             tableLayoutPanel1.SuspendLayout();
@@ -557,6 +559,8 @@
             // 
             // groupBox3
             // 
+            groupBox3.Controls.Add(label8);
+            groupBox3.Controls.Add(textBox6);
             groupBox3.Controls.Add(checkBoxUseML);
             groupBox3.Controls.Add(buttonPredict);
             groupBox3.Controls.Add(textBox5);
@@ -719,6 +723,22 @@
             저장ToolStripMenuItem.Text = "저장";
             저장ToolStripMenuItem.Click += buttonSaveRecommend_Click;
             // 
+            // textBox6
+            // 
+            textBox6.Location = new Point(81, 56);
+            textBox6.Name = "textBox6";
+            textBox6.Size = new Size(62, 23);
+            textBox6.TabIndex = 10;
+            // 
+            // label8
+            // 
+            label8.AutoSize = true;
+            label8.Location = new Point(18, 59);
+            label8.Name = "label8";
+            label8.Size = new Size(54, 15);
+            label8.TabIndex = 11;
+            label8.Text = "스코어 : ";
+            // 
             // Form1
             // 
             AutoScaleDimensions = new SizeF(7F, 15F);
@@ -811,5 +831,7 @@
         private ToolStripMenuItem 저장ToolStripMenuItem;
         private ContextMenuStrip contextMenuStrip2;
         private ToolStripMenuItem 삭제ToolStripMenuItem;
+        private Label label8;
+        private TextBox textBox6;
     }
 }
